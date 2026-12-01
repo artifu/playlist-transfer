@@ -21,27 +21,34 @@ async function jsonResponse(response) {
   }
 }
 
+function dependencyStatus(dependency) {
+  if (!dependency) return "not configured";
+  if (dependency.error) return dependency.error;
+  if (dependency.ok) return `HTTP ${dependency.status}`;
+  return dependency.status === 200 ? "invalid health response" : `HTTP ${dependency.status}`;
+}
+
 async function checkHealth() {
   const response = await request("/health", { headers: { Accept: "application/json" } });
   const body = await jsonResponse(response);
   const primary = body?.dependencies?.spotifyIngestionPrimary;
   const fallback = body?.dependencies?.spotifyIngestionFallback;
   const appleToken = body?.dependencies?.appleMusicDeveloperToken;
-  let detail = body?.status || "health response was invalid";
+  const details = [];
 
   if (["expired", "expiring", "invalid", "missing"].includes(appleToken?.status)) {
-    detail = `Apple developer token ${appleToken.status}`;
-    if (appleToken.expiresAt) detail += ` at ${appleToken.expiresAt}`;
-  } else if (body?.status === "degraded") {
-    detail = `primary=${primary?.status ?? "unreachable"}; fallback=${fallback?.status ?? "unreachable"}`;
+    details.push(`Apple developer token ${appleToken.status}${appleToken.expiresAt ? ` at ${appleToken.expiresAt}` : ""}`);
+  }
+  if ((primary && !primary.ok) || (fallback && !fallback.ok)) {
+    details.push(`primary=${dependencyStatus(primary)}; fallback=${dependencyStatus(fallback)}`);
   }
 
   return {
     name: "production_health",
-    ok: response.ok && body?.ok === true && body?.status === "healthy",
+    ok: response.ok && body?.ok === true && body?.status === "healthy" && details.length === 0,
     status: response.status,
-    category: body?.status || "invalid_response",
-    detail
+    category: body?.status === "healthy" && details.length ? "degraded" : body?.status || "invalid_response",
+    detail: details.join("; ") || body?.status || "health response was invalid"
   };
 }
 

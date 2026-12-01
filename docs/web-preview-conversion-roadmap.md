@@ -2,7 +2,7 @@
 
 Last reviewed: 2026-10-20
 
-Status: product implementation, tests, deployment, and production verification completed on 2026-10-17 in commit `62ef59d`. The saved GA4 exploration was updated on 2026-10-20 with `preview_started` between link entry and preview success. Phase 5 observation started on 2026-10-17 and remains open until both the 14-day and 100-attempt thresholds are met.
+Status: product implementation, tests, deployment, and production verification completed on 2026-10-17 in commit `62ef59d`. The saved GA4 exploration was updated on 2026-10-20 with `preview_started` between link entry and preview success. Phase 5 reached the time and attempt thresholds in the 2026-11-30 review; see the evidence below.
 
 ## Objective
 
@@ -215,6 +215,8 @@ Rollback immediately if preview success, analysis, Apple authorization, or compl
 Observe for at least 14 days or 100 `preview_started` attempts, whichever takes longer.
 
 Observation started: 2026-10-17. Earliest time-based review: 2026-10-31, subject to reaching at least 100 production `preview_started` attempts.
+
+Review on 2026-11-30: GA4 showed 273 `preview_started` events from October 17 to November 29 (including retries). In the November 2–29 closed funnel, 40 of 42 users who started preview reached a result (95.2%); 40 of 42 who entered a link also reached a result. This meets the directional preview target, but the launch baseline mixed in an ingestion outage and is not a controlled comparison. The next measurable gap is between analysis and recorded Apple Music connection (17 of 31 users). Use the [Apple-step report](./web-analytics.md#diagnose-the-apple-music-step-before-changing-it) to separate no Create click, returning connections, and authorization failures before changing the interface.
 
 Track these ratios overall and by device category:
 

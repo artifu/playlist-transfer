@@ -46,6 +46,48 @@ test("health reports unhealthy when no ingestion backend is available", async ()
   assert.equal(body.dependencies.spotifyIngestionFallback.ok, false);
 });
 
+test("health reports degraded when only the configured fallback times out", async () => {
+  const response = await buildHealthResponse(productionEnv, async (input) => {
+    if (new URL(input).hostname === "render.example.com") {
+      throw new DOMException("deadline", "TimeoutError");
+    }
+    return Response.json({ ok: true });
+  });
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.status, "degraded");
+  assert.equal(body.dependencies.spotifyIngestionPrimary.ok, true);
+  assert.equal(body.dependencies.spotifyIngestionFallback.error, "timeout");
+});
+
+test("a fallback returning a generic 200 page does not count as available", async () => {
+  const response = await buildHealthResponse(productionEnv, async (input) =>
+    new URL(input).hostname === "render.example.com"
+      ? new Response("Starting service…")
+      : Response.json({ ok: true })
+  );
+  const body = await response.json();
+
+  assert.equal(body.status, "degraded");
+  assert.equal(body.dependencies.spotifyIngestionFallback.ok, false);
+  assert.equal(body.dependencies.spotifyIngestionFallback.status, 200);
+});
+
+test("health stays healthy when no distinct fallback is configured", async () => {
+  for (const url of [undefined, productionEnv.TRANSFER_API_URL]) {
+    const response = await buildHealthResponse(
+      { ...productionEnv, TRANSFER_API_FALLBACK_URL: url },
+      async () => Response.json({ ok: true })
+    );
+    const body = await response.json();
+
+    assert.equal(body.status, "healthy");
+    assert.equal(body.dependencies.spotifyIngestionFallback, null);
+  }
+});
+
 test("health reports unhealthy when native Apple Music configuration is missing", async () => {
   const response = await buildHealthResponse(
     { ...productionEnv, APPLE_MUSIC_DEVELOPER_TOKEN: "" },

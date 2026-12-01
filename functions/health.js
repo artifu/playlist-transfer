@@ -71,7 +71,7 @@ async function probeTransferApi(baseUrl, fetchImpl) {
     }
 
     return {
-      ok: response.ok && payload?.ok !== false,
+      ok: response.ok && payload?.ok === true,
       status: response.status,
       latencyMs: Date.now() - startedAt
     };
@@ -105,7 +105,9 @@ export async function buildHealthResponse(env, fetchImpl = fetch) {
   const configurationOk = !nativeApiConfigured || appleMusicDeveloperToken.ok;
   const ingestionAvailable = Boolean(primary?.ok || fallback?.ok);
   const ok = configurationOk && ingestionAvailable;
-  const degraded = appleMusicDeveloperToken.status === "expiring" || !primary?.ok;
+  const degraded = appleMusicDeveloperToken.status === "expiring"
+    || !primary?.ok
+    || (fallback !== null && !fallback.ok);
   const status = !ok ? "unhealthy" : degraded ? "degraded" : "healthy";
   const body = {
     ok,

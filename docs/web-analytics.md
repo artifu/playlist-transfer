@@ -13,8 +13,8 @@ Google Analytics receives these web funnel events:
 | 2 | `preview_started` | A visitor explicitly submits the link by clicking Preview or pressing Enter. |
 | 2 | `preview_succeeded` / `preview_failed` | Spotify public-link preview outcome. |
 | 3 | `analysis_succeeded` / `analysis_failed` | Apple Music match-analysis outcome. |
-| 4 | `apple_connect_succeeded` / `apple_connect_failed` | Apple Music authorization outcome. |
-| 5 | `transfer_create_started` / `transfer_create_failed` | Playlist-creation attempt and failure. |
+| 4 | `apple_connect_started` / `apple_connect_succeeded` / `apple_connect_failed` | Apple Music authorization attempt and outcome. Already connected browsers can skip this step. |
+| 5 | `transfer_create_started` / `transfer_create_failed` | Click on Create (before authorization, if needed) and unsuccessful outcome. A skipped connection is not an Apple playlist-write error. |
 | 6 | `transfer_create_succeeded` | Operational completion event. |
 | 6 | `playlist_transfer_completed` | Stable GA4 business outcome; configure this as a key event. |
 
@@ -47,6 +47,16 @@ The PlaylistXfer GA4 property has a saved funnel exploration named `PlaylistXfer
 On 2026-10-16, the exploration showed 85 visitors, 58 link-entry starts, 27 successful previews, 21 successful analyses, 14 Apple Music connections, and 12 completed transfers. The largest measured drop was link entry to successful preview: 31 users, or 53.45% of link-entry starts. Treat these values as a dated snapshot, not a permanent baseline.
 
 The `preview_started` step was added to the product instrumentation on 2026-10-17 so future reports can separate users who stop after entering a link from attempts that fail technically. Preview failures now send only allowlisted `errorCategory`, `errorCode`, `inputKind`, and `sourceSurface` values. The web client no longer sends playlist IDs or transfer IDs with analytics events. The saved GA4 exploration was updated on 2026-10-20 to include `preview_started` between link entry and preview success while preserving the device-category breakdown.
+
+### Diagnose the Apple Music step before changing it
+
+Run the aggregate-only [Apple funnel query](../tools/web-apple-funnel.sql) using an authorized Cloudflare session for the existing `playlist-transfer` database:
+
+```bash
+npx wrangler d1 execute playlist-transfer --remote --json --file tools/web-apple-funnel.sql
+```
+
+The first result gives web event totals and fixed failure categories; the second starts with browsers that analyzed their matches and checks which events were observed after their first analysis in the window. Use `no_create_click` to investigate review/CTA friction, and `apple_failed` or `apple_no_recorded_outcome` to prioritize browser authorization tests. These are browser-level counts, not paired attempts. No recorded outcome could also mean a closed tab or missing telemetry. `clicked_while_already_connected` explains why a closed GA4 funnel requiring a fresh connection can miss valid transfers. Compare distinct users in the saved exploration separately from total `playlist_transfer_completed` events.
 
 ## Preview baseline and outage correction
 
