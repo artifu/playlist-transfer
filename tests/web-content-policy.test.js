@@ -162,7 +162,7 @@ test("homepage preview input supports share text and one click-or-enter submissi
 
   assert.match(html, /id="playlist-input"[^>]+type="text"[^>]+inputmode="url"/);
   assert.match(html, /id="playlist-input"[^>]+aria-describedby="input-feedback"/);
-  assert.match(html, /id="preview-button" type="submit" aria-label="Preview in Apple Music"/);
+  assert.match(html, /id="preview-button" type="submit" aria-label="Preview Spotify link"/);
   assert.match(html, /id="input-feedback"[^>]+aria-live="polite"/);
   assert.match(script, /form\.addEventListener\("submit"/);
   assert.doesNotMatch(script, /previewButton\.addEventListener\("click"/);
