@@ -47,6 +47,171 @@
   <link rel="icon" href="/playlistxfer-icon-32.png" type="image/png" sizes="32x32" />
   <link rel="apple-touch-icon" href="/playlistxfer-icon-180.png" />
   <link rel="manifest" href="/site.webmanifest" />
+  <link rel="stylesheet" href="/styles.css?v=20261201-mobile-flow" />
+  <script defer src="/config.js"></script>
+  <script defer src="/analytics.js"></script>
+</head>
+<body>
+  <main class="app-shell">
+    <section class="control-panel" aria-label="Playlist transfer controls">
+      <div class="brand-lockup">
+        <img src="/playlistxfer-icon.svg" alt="" class="brand-mark" />
+        <div>
+          <p class="eyebrow">Spotify to Apple Music</p>
+          <p class="brand-title" aria-label="PlaylistXfer"><span>Playlist</span><span>Xfer</span></p>
+        </div>
+      </div>
+
+      <p class="hero-copy">
+        Share a Spotify playlist or song. PlaylistXfer finds its Apple Music matches and converts it for you.
+      </p>
+
+      <form id="transfer-form" class="transfer-form">
+        <div class="input-card">
+          <span class="service-pill spotify">S</span>
+          <label class="input-label" for="playlist-input">Spotify link</label>
+          <div class="input-row">
+            <input id="playlist-input" name="playlist" type="text" inputmode="url" enterkeyhint="go" placeholder="Paste link" autocomplete="off" aria-describedby="input-feedback" />
+            <button class="inline-preview-action" id="preview-button" type="submit" aria-label="Preview Spotify link">Preview</button>
+          </div>
+          <p class="input-feedback" id="input-feedback" role="status" aria-live="polite" hidden></p>
+        </div>
+
+        <section class="progress-card sidebar-progress" id="progress-card" hidden>
+          <div class="progress-head">
+            <span id="progress-phase">Preparing</span>
+            <strong id="progress-percent">0%</strong>
+          </div>
+          <div class="progress-track"><div id="progress-bar"></div></div>
+          <p id="progress-detail">Waiting to start.</p>
+        </section>
+      </form>
+
+      <section class="apple-card" id="apple-card" aria-live="polite" data-progressive-control hidden>
+        <div class="apple-card-head">
+          <span class="service-pill apple" aria-label="Apple Music"><span aria-hidden="true">♪</span></span>
+          <div>
+            <strong>Apple Music</strong>
+            <p id="apple-state">Not connected yet. We will ask only when you create the playlist.</p>
+          </div>
+        </div>
+        <button id="connect-apple" type="button" class="soft-action">Connect Apple Music</button>
+      </section>
+
+      <input id="analysis-limit" type="hidden" value="500" />
+
+      <p class="status-line" id="status-line">Paste a playlist or song link to begin.</p>
+      <nav class="legal-links" aria-label="Legal">
+        <a href="/guides">Guides</a>
+        <a href="/guides#how-it-works">How it works</a>
+        <a href="/guides#faq">FAQ</a>
+        <a href="/about">About</a>
+        <a href="/contact">Contact</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+      </nav>
+    </section>
+
+    <section class="result-panel" aria-live="polite">
+      <div class="result-empty" id="results" tabindex="-1">
+        <p class="eyebrow">Spotify → Apple Music</p>
+        <h1>Transfer Spotify playlists to Apple Music <span class="headline-tail">— seamlessly.</span></h1>
+        <p>Preview every match, fix anything that looks wrong, then create your Apple Music playlist.</p>
+        <button class="primary-action landing-start-action" type="button" data-start-transfer="true" data-analytics-cta="homepage_empty_state">Preview my playlist</button>
+      </div>
+
+        <div class="action-stack" hidden>
+          <button class="secondary-action" id="analyze-button" type="button" disabled>Match with Apple Music</button>
+          <button class="create-action" id="create-button" type="button" disabled>Create Apple Music playlist</button>
+        </div>
+
+      <section class="fallback-guide" id="fallback-guide" hidden>
+        <h3>Having trouble loading a Spotify playlist?</h3>
+        <ol>
+          <li>Make sure the playlist is public.</li>
+          <li>In Spotify, select <strong>Share → Copy link to playlist</strong>.</li>
+          <li>Paste the link here and try again.</li>
+        </ol>
+      </section>
+
+      <section class="homepage-content" data-publisher-content>
+        <section class="homepage-section homepage-reading" aria-labelledby="homepage-reading-title">
+          <p class="eyebrow">Need help?</p>
+          <h2 id="homepage-reading-title">Make the transfer easier.</h2>
+          <div class="homepage-reading-grid">
+            <a href="/guides#start"><strong>Complete transfer guide</strong><span>Preview, match, review, authorize, and create.</span></a>
+            <a href="/transferring-large-spotify-playlists"><strong>Large playlists</strong><span>Move up to 500 tracks at a time and split anything larger.</span></a>
+            <a href="/guides#missing-songs"><strong>Missing songs</strong><span>Diagnose local files, alternate versions, and regional gaps.</span></a>
+          </div>
+          <div class="homepage-reading-actions">
+            <a class="button-link" href="/guides" data-analytics-cta="homepage_guides">Browse every guide</a>
+            <a class="soft-link" href="/about">About the project</a>
+            <a class="app-store-link" href="https://apps.apple.com/us/app/playlistxfer/id6791439177" target="_blank" rel="noopener" data-analytics-cta="homepage_app_store" aria-label="Download PlaylistXfer on the App Store">
+              <span aria-hidden="true">Apple</span>
+              <strong>Download on the App Store</strong>
+            </a>
+          </div>
+        </section>
+
+        <p class="homepage-disclosure">PlaylistXfer is an independent interoperability project and is not affiliated with, endorsed by, or sponsored by Spotify or Apple.</p>
+      </section>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/app.js?v=20261201-mobile-flow" type="module"></script>
+</body>
+</html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="google-adsense-account" content="ca-pub-8103940626356369" />
+  <meta name="google-site-verification" content="3F7Qim3-rpeOtRkXc-76GNCaAr4Hf_jLziTY2hmdTno" />
+  <title>Transfer Spotify Playlists to Apple Music | PlaylistXfer</title>
+  <meta name="description" content="Paste a public Spotify playlist or song link, preview the matches, and create a playlist in Apple Music. No Spotify login needed." />
+  <meta name="application-name" content="PlaylistXfer" />
+  <meta name="apple-mobile-web-app-title" content="PlaylistXfer" />
+  <meta name="robots" content="index,follow" />
+  <meta name="theme-color" content="#fffaf0" />
+  <link rel="canonical" href="https://playlistxfer.com/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://playlistxfer.com/" />
+  <meta property="og:title" content="Transfer Spotify Playlists to Apple Music | PlaylistXfer" />
+  <meta property="og:description" content="Paste a public Spotify playlist or song link, preview the matches, and create a playlist in Apple Music. No Spotify login needed." />
+  <meta property="og:image" content="https://playlistxfer.com/playlistxfer-og-1200x630.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="PlaylistXfer — Spotify to Apple Music, seamlessly." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Transfer Spotify Playlists to Apple Music | PlaylistXfer" />
+  <meta name="twitter:description" content="Paste a public Spotify playlist or song link, preview the matches, and create a playlist in Apple Music. No Spotify login needed." />
+  <meta name="twitter:image" content="https://playlistxfer.com/playlistxfer-og-1200x630.png" />
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "PlaylistXfer",
+      "applicationCategory": "MusicApplication",
+      "operatingSystem": "Web, iOS",
+      "description": "PlaylistXfer accepts public Spotify playlist and song links, finds their Apple Music matches, and moves only the tracks the user approves.",
+      "url": "https://playlistxfer.com/",
+      "image": "https://playlistxfer.com/playlistxfer-og-1200x630.png",
+      "downloadUrl": "https://apps.apple.com/us/app/playlistxfer/id6791439177",
+      "sameAs": ["https://apps.apple.com/us/app/playlistxfer/id6791439177"],
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      }
+    }
+  </script>
+  <link rel="icon" href="/playlistxfer-icon.svg" type="image/svg+xml" sizes="any" />
+  <link rel="icon" href="/playlistxfer-icon-32.png" type="image/png" sizes="32x32" />
+  <link rel="apple-touch-icon" href="/playlistxfer-icon-180.png" />
+  <link rel="manifest" href="/site.webmanifest" />
   <link rel="stylesheet" href="/styles.css?v=20261017-preview-input" />
   <script defer src="/config.js"></script>
   <script defer src="/analytics.js"></script>
