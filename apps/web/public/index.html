@@ -47,7 +47,7 @@
   <link rel="icon" href="/playlistxfer-icon-32.png" type="image/png" sizes="32x32" />
   <link rel="apple-touch-icon" href="/playlistxfer-icon-180.png" />
   <link rel="manifest" href="/site.webmanifest" />
-  <link rel="stylesheet" href="/styles.css?v=20261017-preview-input" />
+  <link rel="stylesheet" href="/styles.css?v=20261201-mobile-flow" />
   <script defer src="/config.js"></script>
   <script defer src="/analytics.js"></script>
 </head>
@@ -71,15 +71,10 @@
           <span class="service-pill spotify">S</span>
           <label class="input-label" for="playlist-input">Spotify link</label>
           <div class="input-row">
-            <input id="playlist-input" name="playlist" type="text" inputmode="url" placeholder="Paste link" autocomplete="off" aria-describedby="input-feedback" />
-            <button class="inline-preview-action" id="preview-button" type="submit" aria-label="Preview in Apple Music">Preview</button>
+            <input id="playlist-input" name="playlist" type="text" inputmode="url" enterkeyhint="go" placeholder="Paste link" autocomplete="off" aria-describedby="input-feedback" />
+            <button class="inline-preview-action" id="preview-button" type="submit" aria-label="Preview Spotify link">Preview</button>
           </div>
           <p class="input-feedback" id="input-feedback" role="status" aria-live="polite" hidden></p>
-        </div>
-
-        <div class="action-stack" data-progressive-control hidden>
-          <button class="secondary-action" id="analyze-button" type="button" disabled>Match with Apple Music</button>
-          <button class="create-action" id="create-button" type="button" disabled>Create Apple Music playlist</button>
         </div>
 
         <section class="progress-card sidebar-progress" id="progress-card" hidden>
@@ -118,12 +113,17 @@
     </section>
 
     <section class="result-panel" aria-live="polite">
-      <div class="result-empty" id="results">
+      <div class="result-empty" id="results" tabindex="-1">
         <p class="eyebrow">Spotify → Apple Music</p>
         <h1>Transfer Spotify playlists to Apple Music <span class="headline-tail">— seamlessly.</span></h1>
         <p>Preview every match, fix anything that looks wrong, then create your Apple Music playlist.</p>
         <button class="primary-action landing-start-action" type="button" data-start-transfer="true" data-analytics-cta="homepage_empty_state">Preview my playlist</button>
       </div>
+
+        <div class="action-stack" hidden>
+          <button class="secondary-action" id="analyze-button" type="button" disabled>Match with Apple Music</button>
+          <button class="create-action" id="create-button" type="button" disabled>Create Apple Music playlist</button>
+        </div>
 
       <section class="fallback-guide" id="fallback-guide" hidden>
         <h3>Having trouble loading a Spotify playlist?</h3>
@@ -160,6 +160,6 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=20261017-preview-input" type="module"></script>
+  <script src="/app.js?v=20261201-mobile-flow" type="module"></script>
 </body>
 </html>

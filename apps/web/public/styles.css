@@ -2260,3 +2260,29 @@ p {
     grid-template-columns: 1fr;
   }
 }
+
+/* Keep transfer steps readable in narrow and dynamic mobile viewports. */
+.app-shell > *, .input-card > *, .track-body, .playlist-card > * { min-width: 0; }
+.input-row input { min-width: 0; }
+.input-feedback { grid-column: 1 / -1; }
+#results { scroll-margin-top: 16px; outline: none; }
+.result-panel { padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+.result-panel .action-stack { margin: 20px 0 28px; }
+.result-panel .action-stack button { padding: 14px 20px; height: auto; }
+.sidebar-progress { display: none; }
+.track-title, .track-meta, .playlist-name, .screen-title { overflow-wrap: anywhere; }
+@media (max-width: 380px) {
+  .transfer-form { padding: 12px; }
+  .input-card { padding: 12px; }
+  .input-row { grid-template-columns: minmax(0, 1fr); }
+  .inline-preview-action { width: 100%; }
+}
+
+@media (max-width: 640px) {
+  .landing-start-action { display: none; }
+  .screen-title { font-size: 2rem; }
+  .screen { padding: 20px; }
+  .playlist-card { margin-top: 16px; gap: 12px; padding: 16px; }
+  .playlist-name { margin-bottom: 0; font-size: 1.75rem; }
+  .playlist-card .big { width: 64px; height: 64px; }
+}

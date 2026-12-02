@@ -18,7 +18,7 @@ const statusLine = document.querySelector("#status-line");
 const inputFeedback = document.querySelector("#input-feedback");
 const results = document.querySelector("#results");
 const fallbackGuide = document.querySelector("#fallback-guide");
-const progressiveControls = document.querySelectorAll("[data-progressive-control]");
+const actionStack = document.querySelector(".action-stack");
 const toast = document.querySelector("#toast");
 const STORED_TRANSFER_ID_KEY = "playlist-transfer:last-transfer-id";
 const STORED_SESSION_ID_KEY = "playlist-transfer:anonymous-session-id";
@@ -36,6 +36,9 @@ const state = {
   transferId: null,
   anonymousSessionId: null
 };
+
+const legalLinks = document.querySelector(".legal-links");
+if (legalLinks) document.querySelector(".result-panel").append(legalLinks);
 
 let toastTimer = null;
 let musicKitLoadPromise = null;
@@ -98,6 +101,13 @@ function analyzedScopeText(data) {
   }
 
   return `${analyzed} tracks`;
+}
+
+function revealResult() {
+  requestAnimationFrame(() => {
+    results.focus({ preventScroll: true });
+    results.scrollIntoView({ block: "start", behavior: "instant" });
+  });
 }
 
 function renderStartState({ hasInput = false } = {}) {
@@ -366,9 +376,19 @@ function refreshActions() {
     (state.preview && state.previewInput === inputValue) ||
     (state.analysis && state.analysisInput === inputValue)
   );
-  progressiveControls.forEach((control) => {
-    control.hidden = !hasPreviewForInput;
-  });
+  const reviewing = Boolean(state.analysis && state.analysisInput === inputValue);
+  actionStack.hidden = state.busy || !hasPreviewForInput || Boolean(state.analysis?.createdApplePlaylistId);
+  analyzeButton.hidden = reviewing;
+  createButton.hidden = !reviewing;
+  appleCard.hidden = true;
+  input.disabled = state.busy;
+  const firstGroup = results.querySelector(reviewing ? ".metric-grid" : ".group-section");
+  if (!state.busy && firstGroup && hasPreviewForInput) firstGroup.before(actionStack, statusLine);
+  else {
+    const panel = document.querySelector(".result-panel");
+    panel.insertBefore(actionStack, fallbackGuide);
+    panel.insertBefore(statusLine, fallbackGuide);
+  }
   previewButton.disabled = state.busy || !hasInput;
   analyzeButton.disabled = state.busy || !hasPreviewForInput || (appleSessionIsKnown() && !hasDeveloperToken());
   analyzeButton.classList.toggle("ready", !analyzeButton.disabled);
@@ -708,7 +728,7 @@ function optimisticJobFor(kind, elapsedSeconds) {
       { at: 0, progress: 8, phase: "Reading Spotify link", detail: "Loading the playlist." },
       { at: 4, progress: 22, phase: "Opening public playlist", detail: "Spotify can take a moment to return public tracks." },
       { at: 10, progress: 36, phase: "Loading track list", detail: "Still working. Keep this tab open." },
-      { at: 20, progress: 48, phase: "Checking playlist data", detail: "Large or cold-started requests can take a little longer." }
+      { at: 20, progress: 48, phase: "Checking playlist data", detail: "Large playlists can take a little longer." }
     ],
     create: [
       { at: 0, progress: 8, phase: "Preparing Apple Music", detail: "Getting ready to create the playlist." },
@@ -884,26 +904,16 @@ function renderPreview(data) {
 
   results.className = "screen";
   results.innerHTML = `
-    <div class="screen-head">
-      <p class="eyebrow"><span class="service-pill spotify">S</span> We found your ${singleTrack ? "song" : "playlist"}</p>
-      <h2 class="screen-title">${singleTrack ? "Ready to find its Apple Music match." : "Here is what we will be working with."}</h2>
-      <p class="screen-copy">Nothing has moved yet. The next step searches Apple Music and shows the match first.</p>
-    </div>
+    <p class="eyebrow">Spotify preview</p>
     <div class="playlist-card">
       ${artworkHtml(playlistArtwork, "big")}
       <div>
         <p class="eyebrow">Spotify ${singleTrack ? "song" : "playlist"}</p>
-        <div class="playlist-name">${esc(data.playlist.name)}</div>
+        <h2 class="playlist-name">${esc(data.playlist.name)}</h2>
         <div class="playlist-meta">
           <span>${singleTrack ? "1 song" : `${data.tracks.length} tracks found`}</span>
         </div>
       </div>
-    </div>
-    <div class="route-card">
-      <span class="service-pill spotify">S</span>
-      <span class="eyebrow">to</span>
-      ${applePillHtml()}
-      <div class="route-copy">${singleTrack ? "Will create a one-song Apple Music playlist after review." : "Will create a new Apple Music playlist after review."}</div>
     </div>
     <section class="group-section">
       <h3 class="group-title">${singleTrack ? "Spotify song" : "First tracks"}</h3>
@@ -1141,7 +1151,7 @@ async function updateReviewDecision(index, action, candidateIndex = null) {
     if (action === "use-candidate") showToast("Candidate selected.", "success");
     if (action === "approve") showToast("Track approved.", "success");
     if (action === "skip") showToast("Track skipped.", "info");
-    setStatus("Review saved. Refreshing now will keep this transfer.");
+    setStatus("Your choice is saved.");
     trackEvent("review_decision_succeeded", {
       ...summaryProperties(data),
       durationMs: elapsedMs(startedAt),
@@ -1166,9 +1176,12 @@ async function updateReviewDecision(index, action, candidateIndex = null) {
 }
 
 async function previewPlaylist() {
+  if (state.busy) return;
+  input.blur();
   const startedAt = performance.now();
   trackEvent("preview_started", { sourceSurface: formStartSource });
 
+  const submittedInput = input.value;
   let normalizedInput;
   try {
     normalizedInput = normalizeSpotifyInput(input.value);
@@ -1196,6 +1209,7 @@ async function previewPlaylist() {
   resetProgress();
   setBusy(true, "Reading public Spotify link...");
   startOptimisticProgress({ kind: "preview" });
+  revealResult();
 
   try {
     const data = await postJson("/api/spotify/public-playlist-preview", { input: value });
@@ -1206,6 +1220,7 @@ async function previewPlaylist() {
     clearStoredTransfer();
     resetProgress();
     renderPreview(data);
+    revealResult();
     setStatus(isSingleTrack(data) ? "Song loaded. Next: find its Apple Music match." : "Playlist loaded. Next: analyze Apple Music matches.");
     trackEvent("preview_succeeded", {
       ...summaryProperties(data),
@@ -1215,6 +1230,7 @@ async function previewPlaylist() {
     });
   } catch (error) {
     const failure = previewFailureDetails(error);
+    input.value = submittedInput;
     state.preview = null;
     state.previewInput = null;
     state.analysis = null;
@@ -1223,6 +1239,7 @@ async function previewPlaylist() {
     resetProgress();
     renderStartState({ hasInput: true });
     setInputFeedback(failure.message, "error");
+    input.scrollIntoView({ block: "center" });
     setStatus("Preview did not complete. Nothing was moved; you can safely retry.", "error");
     fallbackGuide.hidden = !failure.showFallback;
     trackEvent("preview_failed", {
@@ -1238,18 +1255,21 @@ async function previewPlaylist() {
 }
 
 async function analyzeMatches() {
+  if (state.busy) return;
   const value = input.value.trim();
   if (!value) return;
 
   fallbackGuide.hidden = true;
   setBusy(true, "Matching with Apple Music. Large playlists can take a minute.");
   startOptimisticProgress({ kind: "analysis" });
+  revealResult();
   const startedAt = performance.now();
   trackEvent("analysis_started");
 
   try {
     if (!(await ensureDeveloperTokenForAnalysis())) {
       resetProgress();
+      if (state.preview) renderPreview(state.preview);
       return;
     }
 
@@ -1262,7 +1282,8 @@ async function analyzeMatches() {
     adoptAnalysis(data);
     renderAnalysis(data);
     resetProgress();
-    setStatus("Matches ready and saved. Refreshing now will keep this transfer.");
+    revealResult();
+    setStatus("Your matches are ready. Review them before creating your playlist.");
     trackEvent("analysis_succeeded", {
       ...summaryProperties(data),
       durationMs: elapsedMs(startedAt)
@@ -1282,8 +1303,10 @@ async function analyzeMatches() {
 }
 
 async function createPlaylist() {
+  if (state.busy || !canCreate()) return;
   const value = input.value.trim();
   if (!value || !state.analysis) return;
+  setBusy(true);
   const startedAt = performance.now();
   trackEvent("transfer_create_started", {
     ...summaryProperties(state.analysis),
@@ -1291,7 +1314,11 @@ async function createPlaylist() {
   });
 
   if (!(await ensureAppleMusicForCreate())) {
-    setStatus("Apple Music connection skipped. Nothing was created.");
+    setBusy(false);
+    renderAnalysis(state.analysis);
+    refreshActions();
+    revealResult();
+    setStatus("Nothing was created. Your matches are saved. Tap Create to try again.");
     trackEvent("transfer_create_failed", {
       ...summaryProperties(state.analysis),
       durationMs: elapsedMs(startedAt),
@@ -1336,7 +1363,8 @@ async function createPlaylist() {
   } catch (error) {
     resetProgress();
     setStatus("We could not create the Apple Music playlist.", "error");
-    renderError(error, "create");
+    renderAnalysis(state.analysis);
+    revealResult();
     trackEvent("transfer_create_failed", {
       ...summaryProperties(state.analysis),
       durationMs: elapsedMs(startedAt),
