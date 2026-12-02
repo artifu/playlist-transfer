@@ -2279,6 +2279,7 @@ p {
 }
 
 @media (max-width: 640px) {
+  .metric-grid.success-metrics { grid-template-columns: 1fr; }
   .landing-start-action { display: none; }
   .screen-title { font-size: 2rem; }
   .screen { padding: 20px; }
