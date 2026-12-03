@@ -13,6 +13,7 @@ on-device history is eligible for updates.
 | Check | Expected result |
 | --- | --- |
 | Transfer a small public playlist, then add two tracks and remove one on Spotify. Relaunch PlaylistXfer. For repeated tests during the same app session, use **History → Check for updates**. | The update lists the two additions and reports one removal. The Apple Music playlist is untouched during scanning and matching. |
+| Tap **Check for updates** again before applying the detected changes. | The same additions stay available for review. A cached fallback response or a single direct read with no changes does not clear them. |
 | Add one of the new tracks directly to the Apple Music playlist before confirming the update. | **Add to Apple Music playlist** appends only the other track. The manually added track and the track removed from Spotify are still present once. |
 | Where available, add two Spotify editions that resolve to distinct Apple catalog IDs for the same ISRC. | The update adds at most one copy of that recording. |
 | Check again after applying, then add another track on Spotify and check again. | Applied tracks are never re-added. The subsequent addition appears in the same playlist's update. |

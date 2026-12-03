@@ -25,6 +25,17 @@ struct PlaylistUpdate: Identifiable {
     let preview: PlaylistPreviewResponse
     let addedIDs: Set<String>
     let removedCount: Int
+    private(set) var firstUnchangedCheckAt: Date? = nil
+
+    mutating func shouldReplace(hasChanges: Bool, verifiedOnDevice: Bool, checkedAt: Date) -> Bool {
+        guard verifiedOnDevice else { return false }
+        if hasChanges { return true }
+        if let firstUnchangedCheckAt {
+            return checkedAt.timeIntervalSince(firstUnchangedCheckAt) >= 30
+        }
+        firstUnchangedCheckAt = checkedAt
+        return false
+    }
 }
 
 @MainActor
@@ -181,9 +192,11 @@ final class TransferViewModel: ObservableObject {
             let input = "https://open.spotify.com/playlist/\(entry.preview.playlist.id)"
             do {
                 let latest: PlaylistPreviewResponse
+                var verifiedOnDevice = false
                 if AppConfig.localFirstTransfersEnabled {
                     do {
                         latest = try await localSpotify.preview(input: input, forceRefresh: true)
+                        verifiedOnDevice = true
                     } catch {
                         try Task.checkCancellation()
                         latest = try await api.previewPublicPlaylist(input: input)
@@ -205,9 +218,23 @@ final class TransferViewModel: ObservableObject {
                 let currentIDs = Set(latest.tracks.map(\.id))
                 let addedIDs = currentIDs.subtracting(previousIDs)
                 let removedCount = previousIDs.subtracting(currentIDs).count
-                lastUpdateChecks[entry.id] = Date()
+                let hasChanges = !addedIDs.isEmpty || removedCount > 0
+                let checkedAt = Date()
+                // The fallback can return an older cached playlist. Require repeated
+                // direct reads before clearing an update the user has already seen.
+                if let pendingIndex = playlistUpdates.firstIndex(where: { $0.id == entry.id }),
+                   !playlistUpdates[pendingIndex].shouldReplace(
+                       hasChanges: hasChanges,
+                       verifiedOnDevice: verifiedOnDevice,
+                       checkedAt: checkedAt
+                   ) {
+                    if !verifiedOnDevice { updateCheckFailures += 1 }
+                    continue
+                }
+
+                lastUpdateChecks[entry.id] = checkedAt
                 playlistUpdates.removeAll { $0.id == entry.id }
-                if !addedIDs.isEmpty || removedCount > 0 {
+                if hasChanges {
                     playlistUpdates.append(PlaylistUpdate(
                         id: entry.id,
                         name: entry.displayName,
