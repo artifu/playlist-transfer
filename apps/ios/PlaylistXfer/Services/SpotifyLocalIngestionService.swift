@@ -119,10 +119,10 @@ actor SpotifyLocalIngestionService {
         self.session = session
     }
 
-    func preview(input: String, progress: Progress? = nil) async throws -> PlaylistPreviewResponse {
+    func preview(input: String, forceRefresh: Bool = false, progress: Progress? = nil) async throws -> PlaylistPreviewResponse {
         let resource = try await resolveResource(input)
         let cacheKey = "\(resource.kind.rawValue):\(resource.id)"
-        if let cached = cache[cacheKey] {
+        if !forceRefresh, let cached = cache[cacheKey] {
             await progress?(cached.tracks.count, cached.tracks.count)
             return cached
         }
@@ -281,7 +281,7 @@ actor SpotifyLocalIngestionService {
     }
 
     private static func request(url: URL, timeout: TimeInterval) -> URLRequest {
-        var request = URLRequest(url: url, timeoutInterval: timeout)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue(
             "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.7",
             forHTTPHeaderField: "Accept"

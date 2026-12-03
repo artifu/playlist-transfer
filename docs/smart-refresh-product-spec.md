@@ -1,8 +1,29 @@
 # Smart Refresh Product Specification
 
-Status: product direction under review; implementation intentionally paused
-Last discussed: 2026-07-23
-Target: post-1.0 PlaylistXfer release
+Status: first iOS implementation ready for device UAT
+Last discussed: 2026-12-01
+Target: next iOS release, pending device UAT
+
+## First iPhone UAT
+
+Use the local PlaylistXfer build from Xcode, an Apple Music account with Sync
+Library enabled, and a public Spotify playlist you can edit. The existing
+on-device history is eligible for updates.
+
+| Check | Expected result |
+| --- | --- |
+| Transfer a small public playlist, then add two tracks and remove one on Spotify. Relaunch PlaylistXfer. For repeated tests during the same app session, use **History → Check for updates**. | The update lists the two additions and reports one removal. The Apple Music playlist is untouched during scanning and matching. |
+| Add one of the new tracks directly to the Apple Music playlist before confirming the update. | **Add to Apple Music playlist** appends only the other track. The manually added track and the track removed from Spotify are still present once. |
+| Where available, add two Spotify editions that resolve to distinct Apple catalog IDs for the same ISRC. | The update adds at most one copy of that recording. |
+| Check again after applying, then add another track on Spotify and check again. | Applied tracks are never re-added. The subsequent addition appears in the same playlist's update. |
+| Rename the Apple Music playlist and try another update. Then delete it, create a different playlist with the same name, and try again. | Renaming still permits an update by saved ID. The replacement playlist is untouched and the app reports that it cannot find the original. |
+| Try a check offline, reconnect, and use **Check for updates** again. | The history entry survives and the check can be retried. |
+| Turn off **Check when app opens**, add a track, and relaunch. | The app waits for a manual check. The manual check finds the track. |
+
+This build checks sequentially while the app is active. The 12-hour throttle
+is kept in memory and a manual check bypasses it. The source snapshot and
+match decisions are kept in the app's local history. The scan can fall back to
+the existing public-preview API when on-device Spotify ingestion fails.
 
 ## Summary
 
@@ -79,7 +100,9 @@ destination.
 
 ## Default Monitoring Decision
 
-This remains the main product decision under review.
+The UAT build defaults to checking eligible transfers and includes the global
+toggle in History. The per-playlist controls and first-transfer message below
+remain proposals.
 
 ### Option A: Monitor every history entry
 

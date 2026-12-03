@@ -19,6 +19,14 @@ struct TransferActivity: Equatable {
     }
 }
 
+struct PlaylistUpdate: Identifiable {
+    let id: UUID
+    let name: String
+    let preview: PlaylistPreviewResponse
+    let addedIDs: Set<String>
+    let removedCount: Int
+}
+
 @MainActor
 final class TransferViewModel: ObservableObject {
     enum Phase: Equatable {
@@ -46,6 +54,10 @@ final class TransferViewModel: ObservableObject {
     @Published private(set) var statusMessage = "Paste a public Spotify playlist or song link to begin."
     @Published private(set) var activity: TransferActivity?
     @Published private(set) var historyEntries: [TransferHistoryEntry] = []
+    @Published private(set) var playlistUpdates: [PlaylistUpdate] = []
+    @Published private(set) var isCheckingForUpdates = false
+    @Published private(set) var updateCheckFailures = 0
+    @Published private var updateReviewSourceIDs: Set<String>?
 
     private let api: TransferAPIClient
     private let localSpotify: SpotifyLocalIngestionService
@@ -56,6 +68,9 @@ final class TransferViewModel: ObservableObject {
     private var currentSourceSurface: String?
     private var lastActiveTelemetryAt: Date?
     private var activeHistoryEntryID: UUID?
+    private var lastUpdateChecks: [UUID: Date] = [:]
+    private var refreshingCompletedHistory = false
+    private static let updateCheckInterval: TimeInterval = 12 * 60 * 60
 
     private static let hasLaunchedKey = "playlistxfer.analytics.has-launched"
 
@@ -98,6 +113,10 @@ final class TransferViewModel: ObservableObject {
         analysis != nil && createdPlaylist != nil && !pendingSyncItems.isEmpty && !isBusy
     }
 
+    var reviewingPlaylistUpdate: Bool {
+        updateReviewSourceIDs != nil
+    }
+
     var isSingleTrackImport: Bool {
         analysis?.playlist.kind == "track" || preview?.playlist.kind == "track"
     }
@@ -107,19 +126,112 @@ final class TransferViewModel: ObservableObject {
     }
 
     var readyItems: [TransferItem] {
-        analysis?.items.filter { shouldTransfer($0) } ?? []
+        visibleMatchItems.filter { shouldTransfer($0) }
     }
 
     var reviewItems: [TransferItem] {
-        analysis?.items.filter { $0.status == "needs_review" && !approvedItemIDs.contains($0.id) && !skippedItemIDs.contains($0.id) } ?? []
+        visibleMatchItems.filter { $0.status == "needs_review" && !approvedItemIDs.contains($0.id) && !skippedItemIDs.contains($0.id) }
     }
 
     var missingItems: [TransferItem] {
-        analysis?.items.filter { $0.status == "unmatched" && !approvedItemIDs.contains($0.id) && !skippedItemIDs.contains($0.id) } ?? []
+        visibleMatchItems.filter { $0.status == "unmatched" && !approvedItemIDs.contains($0.id) && !skippedItemIDs.contains($0.id) }
     }
 
     var skippedItems: [TransferItem] {
-        analysis?.items.filter { skippedItemIDs.contains($0.id) } ?? []
+        visibleMatchItems.filter { skippedItemIDs.contains($0.id) }
+    }
+
+    private var visibleMatchItems: [TransferItem] {
+        let items = analysis?.items ?? []
+        guard let updateReviewSourceIDs else { return items }
+        return items.filter { updateReviewSourceIDs.contains($0.source.id) }
+    }
+
+    private var watchableEntries: [TransferHistoryEntry] {
+        var seen = Set<String>()
+        return historyEntries.sorted { $0.createdAt > $1.createdAt }.filter {
+            $0.createdPlaylist != nil
+                && $0.preview.playlist.kind != "track"
+                && hasCompleteTrackIDs($0.preview)
+                && seen.insert($0.preview.playlist.id).inserted
+        }
+    }
+
+    var canCheckForUpdates: Bool {
+        !watchableEntries.isEmpty && !isCheckingForUpdates
+    }
+
+    var hasCheckedForUpdates: Bool {
+        watchableEntries.contains { lastUpdateChecks[$0.id] != nil }
+    }
+
+    func checkForPlaylistUpdates(force: Bool = false) async {
+        guard canCheckForUpdates else { return }
+        let entries = watchableEntries.filter { entry in
+            force || lastUpdateChecks[entry.id].map { Date().timeIntervalSince($0) >= Self.updateCheckInterval } ?? true
+        }
+        guard !entries.isEmpty else { return }
+
+        isCheckingForUpdates = true
+        updateCheckFailures = 0
+        defer { isCheckingForUpdates = false }
+
+        for entry in entries {
+            guard !Task.isCancelled else { return }
+            let input = "https://open.spotify.com/playlist/\(entry.preview.playlist.id)"
+            do {
+                let latest: PlaylistPreviewResponse
+                if AppConfig.localFirstTransfersEnabled {
+                    do {
+                        latest = try await localSpotify.preview(input: input, forceRefresh: true)
+                    } catch {
+                        try Task.checkCancellation()
+                        latest = try await api.previewPublicPlaylist(input: input)
+                    }
+                } else {
+                    latest = try await api.previewPublicPlaylist(input: input)
+                }
+                try Task.checkCancellation()
+
+                guard latest.playlist.id == entry.preview.playlist.id, hasCompleteTrackIDs(latest) else {
+                    updateCheckFailures += 1
+                    continue
+                }
+                guard watchableEntries.contains(where: { $0.id == entry.id && $0.updatedAt == entry.updatedAt }) else {
+                    continue
+                }
+
+                let previousIDs = entry.lastAppliedSpotifyTrackIDs ?? Set(entry.preview.tracks.map(\.id))
+                let currentIDs = Set(latest.tracks.map(\.id))
+                let addedIDs = currentIDs.subtracting(previousIDs)
+                let removedCount = previousIDs.subtracting(currentIDs).count
+                lastUpdateChecks[entry.id] = Date()
+                playlistUpdates.removeAll { $0.id == entry.id }
+                if !addedIDs.isEmpty || removedCount > 0 {
+                    playlistUpdates.append(PlaylistUpdate(
+                        id: entry.id,
+                        name: entry.displayName,
+                        preview: latest,
+                        addedIDs: addedIDs,
+                        removedCount: removedCount
+                    ))
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                updateCheckFailures += 1
+            }
+        }
+    }
+
+    private func hasCompleteTrackIDs(_ snapshot: PlaylistPreviewResponse) -> Bool {
+        snapshot.playlist.totalItems == snapshot.tracks.count
+            && snapshot.tracks.allSatisfy { $0.spotifyTrackId != nil }
+    }
+
+    func reviewPlaylistUpdate(_ update: PlaylistUpdate) async {
+        guard !update.addedIDs.isEmpty,
+              let entry = watchableEntries.first(where: { $0.id == update.id }) else { return }
+        await retryHistoryEntry(entry, update: update)
     }
 
     func recordAppBecameActive() {
@@ -142,9 +254,13 @@ final class TransferViewModel: ObservableObject {
         ])
     }
 
-    func previewPlaylist() async {
+    func previewPlaylist(forceRefresh: Bool = false) async {
         let input = playlistInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
+        if createdPlaylist != nil {
+            activeHistoryEntryID = nil
+            updateReviewSourceIDs = nil
+        }
 
         if currentSourceSurface == nil {
             currentSourceSurface = "manual_input"
@@ -168,7 +284,7 @@ final class TransferViewModel: ObservableObject {
             let executionPath: String
             if AppConfig.localFirstTransfersEnabled {
                 do {
-                    preview = try await localSpotify.preview(input: input) { [weak self] completed, total in
+                    preview = try await localSpotify.preview(input: input, forceRefresh: forceRefresh) { [weak self] completed, total in
                         self?.updateLocalActivity(.preview, completed: completed, total: total)
                     }
                     executionPath = "local"
@@ -361,7 +477,7 @@ final class TransferViewModel: ObservableObject {
             } else {
                 statusMessage = "Created \(playlist.name) with \(playlist.trackCount) ready tracks."
             }
-            saveHistory(status: .completed)
+            saveHistory(status: .completed, recordsAppliedSnapshot: true)
             trackEvent("transfer_create_succeeded", properties: summaryProperties(analysis, durationMs: elapsedMilliseconds(since: startedAt), extra: [
                 "appleConnected": .bool(true),
                 "readyCount": .int(playlist.trackCount),
@@ -426,7 +542,8 @@ final class TransferViewModel: ObservableObject {
             } else {
                 statusMessage = "Added \(outcome.addedTrackCount) new matches to \(updatedPlaylist.name)."
             }
-            saveHistory(status: .completed)
+            saveHistory(status: .completed, recordsAppliedSnapshot: true)
+            updateReviewSourceIDs = nil
             trackEvent("transfer_update_succeeded", properties: summaryProperties(analysis, durationMs: elapsedMilliseconds(since: startedAt), extra: [
                 "readyCount": .int(pendingItemIDs.count),
                 "addedCount": .int(outcome.addedTrackCount),
@@ -586,6 +703,7 @@ final class TransferViewModel: ObservableObject {
         playlistInput = ""
         currentSourceSurface = nil
         activeHistoryEntryID = nil
+        updateReviewSourceIDs = nil
         preview = nil
         analysis = nil
         createdPlaylist = nil
@@ -600,6 +718,7 @@ final class TransferViewModel: ObservableObject {
 
     func openHistoryEntry(_ entry: TransferHistoryEntry) {
         stopActivity()
+        updateReviewSourceIDs = nil
         activeHistoryEntryID = entry.id
         currentSourceSurface = "history_open"
         playlistInput = entry.input
@@ -631,23 +750,32 @@ final class TransferViewModel: ObservableObject {
         trackHistoryEvent("history_opened", properties: historyProperties(entry))
     }
 
-    func retryHistoryEntry(_ entry: TransferHistoryEntry) async {
+    func retryHistoryEntry(_ entry: TransferHistoryEntry, update: PlaylistUpdate? = nil) async {
+        guard !isBusy, !refreshingCompletedHistory else { return }
         reset()
         activeHistoryEntryID = entry.id
         currentSourceSurface = "history_retry"
         playlistInput = entry.input
         trackHistoryEvent("history_retry_started", properties: historyProperties(entry))
 
-        await previewPlaylist()
-        guard phase == .previewReady else {
-            trackHistoryEvent("history_retry_failed", properties: historyProperties(entry, extra: [
-                "errorCategory": .string("history_preview_retry")
-            ]))
-            return
+        refreshingCompletedHistory = entry.createdPlaylist != nil
+        defer { refreshingCompletedHistory = false }
+        if let update {
+            preview = update.preview
+        } else {
+            await previewPlaylist(forceRefresh: true)
+            guard phase == .previewReady else {
+                restoreFailedRefresh(entry)
+                trackHistoryEvent("history_retry_failed", properties: historyProperties(entry, extra: [
+                    "errorCategory": .string("history_preview_retry")
+                ]))
+                return
+            }
         }
 
         await analyzeMatches()
         guard phase == .analysisReady else {
+            restoreFailedRefresh(entry)
             trackHistoryEvent("history_retry_failed", properties: historyProperties(entry, extra: [
                 "errorCategory": .string("history_analysis_retry")
             ]))
@@ -655,30 +783,55 @@ final class TransferViewModel: ObservableObject {
         }
 
         if let existingPlaylist = entry.createdPlaylist, let refreshedAnalysis = analysis {
-            let previouslyTransferredSourceIDs = Set(
-                (entry.analysis?.items ?? [])
-                    .filter { entry.transferredItemIDs.contains($0.id) }
-                    .map { $0.source.id }
+            if let update,
+               refreshedAnalysis.playlist.id != update.preview.playlist.id
+                || !update.addedIDs.isSubset(of: Set(refreshedAnalysis.items.map { $0.source.id })) {
+                statusMessage = "Some new songs could not be loaded. Check for updates and try again."
+                restoreFailedRefresh(entry)
+                return
+            }
+            let previousItems = Dictionary(
+                (entry.analysis?.items ?? []).map { ($0.source.id, $0.id) },
+                uniquingKeysWith: { first, _ in first }
             )
-            transferredItemIDs = Set(
-                refreshedAnalysis.items
-                    .filter { previouslyTransferredSourceIDs.contains($0.source.id) }
-                    .map(\.id)
-            )
+            for item in refreshedAnalysis.items {
+                guard let previousID = previousItems[item.source.id] else { continue }
+                if entry.transferredItemIDs.contains(previousID) { transferredItemIDs.insert(item.id) }
+                if entry.approvedItemIDs.contains(previousID) { approvedItemIDs.insert(item.id) }
+                if entry.skippedItemIDs.contains(previousID) { skippedItemIDs.insert(item.id) }
+                selectedCandidatesByItemID[item.id] = entry.selectedCandidatesByItemID[previousID]
+            }
             createdPlaylist = existingPlaylist
+            destinationPlaylistName = entry.destinationPlaylistName
+            updateReviewSourceIDs = update?.addedIDs
             phase = .created
-            statusMessage = pendingSyncItems.isEmpty
-                ? "Matches refreshed. The existing Apple Music playlist is already up to date."
-                : "\(pendingSyncItems.count) refreshed \(pendingSyncItems.count == 1 ? "match is" : "matches are") ready to add to the existing Apple Music playlist."
+            if update != nil {
+                statusMessage = "Review new songs for \(existingPlaylist.name)."
+            } else if pendingSyncItems.isEmpty {
+                statusMessage = "Matches refreshed. The existing Apple Music playlist is already up to date."
+            } else {
+                statusMessage = "\(pendingSyncItems.count) refreshed \(pendingSyncItems.count == 1 ? "match is" : "matches are") ready to add to the existing Apple Music playlist."
+            }
+            refreshingCompletedHistory = false
             saveHistory(status: .completed)
         }
 
         trackHistoryEvent("history_retry_succeeded", properties: historyProperties(entry))
     }
 
+    private func restoreFailedRefresh(_ entry: TransferHistoryEntry) {
+        guard entry.createdPlaylist != nil else { return }
+        let failure = statusMessage
+        openHistoryEntry(entry)
+        statusMessage = failure
+        phase = .failed(failure)
+    }
+
     func deleteHistoryEntry(_ entry: TransferHistoryEntry) {
         historyStore.remove(id: entry.id)
         historyEntries = historyStore.entries
+        playlistUpdates.removeAll { $0.id == entry.id }
+        lastUpdateChecks.removeValue(forKey: entry.id)
         if activeHistoryEntryID == entry.id {
             activeHistoryEntryID = nil
         }
@@ -689,6 +842,8 @@ final class TransferViewModel: ObservableObject {
         let count = historyEntries.count
         historyStore.removeAll()
         historyEntries = []
+        playlistUpdates = []
+        lastUpdateChecks = [:]
         activeHistoryEntryID = nil
         trackHistoryEvent("history_cleared", properties: [
             "historyCount": .int(count)
@@ -972,9 +1127,10 @@ final class TransferViewModel: ObservableObject {
 
     private func saveHistory(
         status: TransferHistoryStatus,
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        recordsAppliedSnapshot: Bool = false
     ) {
-        guard let preview else { return }
+        guard !refreshingCompletedHistory, let preview else { return }
 
         let now = Date()
         let normalizedInput = playlistInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -983,6 +1139,16 @@ final class TransferViewModel: ObservableObject {
         }
         let entryID = existing?.id ?? UUID()
         activeHistoryEntryID = entryID
+        let previousSnapshot = existing.flatMap { entry in
+            entry.createdPlaylist.map { _ in Set(entry.preview.tracks.map(\.id)) }
+        }
+        var appliedSnapshot = Set(preview.tracks.map(\.id))
+        if recordsAppliedSnapshot, reviewingPlaylistUpdate {
+            let unresolvedIDs = visibleMatchItems.filter {
+                !transferredItemIDs.contains($0.id) && !skippedItemIDs.contains($0.id)
+            }.map { $0.source.id }
+            appliedSnapshot.subtract(unresolvedIDs)
+        }
 
         let entry = TransferHistoryEntry(
             id: entryID,
@@ -998,11 +1164,22 @@ final class TransferViewModel: ObservableObject {
             transferredItemIDs: transferredItemIDs,
             createdPlaylist: createdPlaylist,
             status: status,
-            errorMessage: errorMessage
+            errorMessage: errorMessage,
+            lastAppliedSpotifyTrackIDs: recordsAppliedSnapshot
+                ? appliedSnapshot
+                : existing?.lastAppliedSpotifyTrackIDs ?? previousSnapshot
         )
 
         historyStore.upsert(entry)
         historyEntries = historyStore.entries
+        if recordsAppliedSnapshot {
+            playlistUpdates.removeAll { $0.id == entryID }
+            lastUpdateChecks.removeValue(forKey: entryID)
+        }
+        if !playlistUpdates.isEmpty {
+            let watchableIDs = Set(watchableEntries.map(\.id))
+            playlistUpdates.removeAll { !watchableIDs.contains($0.id) }
+        }
     }
 
     private func historyProperties(

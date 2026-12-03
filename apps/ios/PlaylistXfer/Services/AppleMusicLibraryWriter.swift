@@ -21,7 +21,9 @@ enum AppleMusicLibraryWriterError: LocalizedError {
     case developerTokenUnavailable(String)
     case noReadyTracks
     case noCatalogSongsFound
+    case missingCatalogSongs
     case playlistNotFound(String)
+    case playlistTracksUnavailable(String)
 
     var errorDescription: String? {
         switch self {
@@ -37,8 +39,12 @@ enum AppleMusicLibraryWriterError: LocalizedError {
             return "There are no confident Apple Music matches ready to transfer."
         case .noCatalogSongsFound:
             return "Apple Music could not load the matched catalog songs for this playlist."
+        case .missingCatalogSongs:
+            return "Apple Music could not load every selected song. Refresh the matches and try again."
         case .playlistNotFound(let name):
-            return "PlaylistXfer could not find \"\(name)\" in your Apple Music library. It may have been deleted or renamed."
+            return "PlaylistXfer could not find the original \"\(name)\" playlist in your Apple Music library."
+        case .playlistTracksUnavailable(let name):
+            return "PlaylistXfer could not read the songs already in \"\(name)\". Try again before adding new songs."
         }
     }
 }
@@ -180,22 +186,27 @@ struct AppleMusicLibraryWriter: Sendable {
 
             await progress?("Loading \(songIDs.count) new Apple Music \(songIDs.count == 1 ? "song" : "songs")...")
             let songs = try await catalogSongs(for: songIDs)
-            guard !songs.isEmpty else { throw AppleMusicLibraryWriterError.noCatalogSongsFound }
+            guard songs.count == songIDs.count else { throw AppleMusicLibraryWriterError.missingCatalogSongs }
 
             await progress?("Finding \(createdPlaylist.name) in your Apple Music library...")
             var libraryPlaylist = try await findPlaylist(
                 id: createdPlaylist.id,
                 name: createdPlaylist.name
             )
-            var existingTracks = try await tracks(in: libraryPlaylist)
-            let newSongs = songs.filter { !contains($0, in: existingTracks) }
-            let skippedDuplicateCount = (requestedSongIDs.count - songIDs.count)
-                + (songs.count - newSongs.count)
+            var existingTracks = try await tracks(in: libraryPlaylist, requireTrackList: true)
+            var skippedDuplicateCount = requestedSongIDs.count - songIDs.count
+            var addedTrackCount = 0
 
-            for (index, song) in newSongs.enumerated() {
-                await progress?("Adding new \(index + 1) of \(newSongs.count)...")
+            for (index, song) in songs.enumerated() {
+                if contains(song, in: existingTracks) {
+                    skippedDuplicateCount += 1
+                    continue
+                }
+
+                await progress?("Updating playlist (\(index + 1) of \(songs.count))...")
                 libraryPlaylist = try await MusicLibrary.shared.add(song, to: libraryPlaylist)
                 existingTracks.append(.song(song))
+                addedTrackCount += 1
             }
 
             return AppleMusicPlaylistWriteOutcome(
@@ -205,7 +216,7 @@ struct AppleMusicLibraryWriter: Sendable {
                     url: libraryPlaylist.url ?? createdPlaylist.url,
                     trackCount: existingTracks.count
                 ),
-                addedTrackCount: newSongs.count,
+                addedTrackCount: addedTrackCount,
                 skippedDuplicateCount: skippedDuplicateCount
             )
         } catch let error as AppleMusicLibraryWriterError {
@@ -322,28 +333,22 @@ struct AppleMusicLibraryWriter: Sendable {
             return playlist
         }
 
-        var nameRequest = MusicLibraryRequest<Playlist>()
-        nameRequest.filter(matching: \.name, equalTo: name)
-        nameRequest.limit = 25
-
-        let nameResponse = try await nameRequest.response()
-        if let playlist = nameResponse.items.first(where: {
-            $0.id.rawValue == id
-        }) ?? nameResponse.items.first(where: {
-            $0.name.compare(name, options: .caseInsensitive) == .orderedSame
-        }) {
-            return playlist
-        }
-
         throw AppleMusicLibraryWriterError.playlistNotFound(name)
     }
 
-    private func tracks(in playlist: Playlist) async throws -> [Track] {
+    private func tracks(in playlist: Playlist, requireTrackList: Bool = false) async throws -> [Track] {
         let detailedPlaylist = try await playlist.with(.tracks)
-        guard var collection = detailedPlaylist.tracks else { return [] }
+        guard var collection = detailedPlaylist.tracks else {
+            if requireTrackList {
+                throw AppleMusicLibraryWriterError.playlistTracksUnavailable(playlist.name)
+            }
+            return []
+        }
 
-        while collection.hasNextBatch,
-              let nextBatch = try await collection.nextBatch(limit: 100) {
+        while collection.hasNextBatch {
+            guard let nextBatch = try await collection.nextBatch(limit: 100) else {
+                throw AppleMusicLibraryWriterError.playlistTracksUnavailable(playlist.name)
+            }
             collection += nextBatch
         }
 

@@ -22,6 +22,7 @@ struct TransferHistoryEntry: Codable, Identifiable, Sendable {
     var createdPlaylist: CreatedAppleMusicPlaylist?
     var status: TransferHistoryStatus
     var errorMessage: String?
+    var lastAppliedSpotifyTrackIDs: Set<String>? = nil
 
     var displayName: String {
         analysis?.playlist.name ?? preview.playlist.name

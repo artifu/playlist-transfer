@@ -5,6 +5,8 @@ import UIKit
 
 struct ImportView: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("playlistxfer.check-playlist-updates") private var checksPlaylistUpdates = true
     @ObservedObject var viewModel: TransferViewModel
     @FocusState private var playlistFieldFocused: Bool
     @FocusState private var destinationFieldFocused: Bool
@@ -16,7 +18,17 @@ struct ImportView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     hero
-                    importCard
+                    if viewModel.reviewingPlaylistUpdate {
+                        Button("Back to import", systemImage: "chevron.left") {
+                            viewModel.reset()
+                        }
+                        .disabled(viewModel.isBusy)
+                    } else {
+                        importCard
+                    }
+                    if !viewModel.playlistUpdates.isEmpty && !viewModel.isBusy && !viewModel.reviewingPlaylistUpdate {
+                        playlistUpdatesCard
+                    }
 
                     if let activity = viewModel.activity {
                         ActivityCard(activity: activity)
@@ -25,7 +37,7 @@ struct ImportView: View {
                         statusCard
                     }
 
-                    if let preview = viewModel.preview {
+                    if let preview = viewModel.preview, !viewModel.reviewingPlaylistUpdate {
                         PlaylistPreviewCard(preview: preview)
                             .id("preview")
                     }
@@ -33,6 +45,7 @@ struct ImportView: View {
                     if let analysis = viewModel.analysis {
                         MatchReportView(
                             analysis: analysis,
+                            isPlaylistUpdate: viewModel.reviewingPlaylistUpdate,
                             readyItems: viewModel.readyItems,
                             reviewItems: viewModel.reviewItems,
                             missingItems: viewModel.missingItems,
@@ -88,6 +101,12 @@ struct ImportView: View {
                     scrollProxy.scrollTo("activity", anchor: .top)
                 }
             }
+            .onChange(of: viewModel.reviewingPlaylistUpdate) { _, isReviewing in
+                guard isReviewing else { return }
+                withAnimation(.snappy(duration: 0.35)) {
+                    scrollProxy.scrollTo("report", anchor: .top)
+                }
+            }
             #if DEBUG
             .onAppear {
                 guard let screenshotScrollTarget else { return }
@@ -101,7 +120,12 @@ struct ImportView: View {
             .animation(.snappy(duration: 0.25), value: viewModel.activity)
         }
         .sheet(isPresented: $showsHistory) {
-            TransferHistoryView(viewModel: viewModel)
+            TransferHistoryView(viewModel: viewModel, checksPlaylistUpdates: $checksPlaylistUpdates)
+        }
+        .task(id: scenePhase) {
+            if scenePhase == .active && checksPlaylistUpdates {
+                await viewModel.checkForPlaylistUpdates()
+            }
         }
     }
 
@@ -148,6 +172,7 @@ struct ImportView: View {
                     .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(viewModel.isBusy)
             }
 
             Text("Drop a link.\nWe'll do the digging.")
@@ -161,6 +186,24 @@ struct ImportView: View {
                 .font(.body)
                 .foregroundStyle(AppTheme.inkSoft)
         }
+    }
+
+    private var playlistUpdatesCard: some View {
+        Button {
+            showsHistory = true
+        } label: {
+            HStack {
+                Label("Playlist updates available", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+            }
+            .foregroundStyle(AppTheme.ink)
+            .padding(16)
+            .background(AppTheme.spotify.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
     }
 
     private var importCard: some View {
@@ -213,6 +256,7 @@ struct ImportView: View {
                     .buttonStyle(.plain)
                 }
             }
+            .disabled(viewModel.isBusy)
             .padding(14)
             .background(AppTheme.card)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -372,7 +416,7 @@ struct ImportView: View {
                             Task { await viewModel.updateCreatedAppleMusicPlaylist() }
                         } label: {
                             ActionButtonLabel(
-                                title: "Update Apple Music playlist",
+                                title: viewModel.reviewingPlaylistUpdate ? "Add to Apple Music playlist" : "Update Apple Music playlist",
                                 systemImage: "arrow.triangle.2.circlepath",
                                 background: viewModel.canUpdateCreatedPlaylist ? AppTheme.apple : AppTheme.disabledFill,
                                 foreground: viewModel.canUpdateCreatedPlaylist ? .white : AppTheme.inkMuted
@@ -697,6 +741,7 @@ private struct DestinationPlaylistNameInlineEditor: View {
 
 private struct MatchReportView: View {
     let analysis: TransferAnalysis
+    let isPlaylistUpdate: Bool
     let readyItems: [TransferItem]
     let reviewItems: [TransferItem]
     let missingItems: [TransferItem]
@@ -712,7 +757,7 @@ private struct MatchReportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Match report")
+            Text(isPlaylistUpdate ? "New songs" : "Match report")
                 .font(.system(size: 34, weight: .black, design: .serif))
                 .italic()
 
@@ -720,7 +765,9 @@ private struct MatchReportView: View {
                 MetricCard(label: "Ready", value: "\(readyItems.count)", color: AppTheme.spotify)
                 MetricCard(label: "Review", value: "\(reviewItems.count)", color: AppTheme.warning)
                 MetricCard(label: "Missing", value: "\(missingItems.count)", color: AppTheme.danger)
-                MetricCard(label: "Any match", value: "\(Int((analysis.summary.matchRate * 100).rounded()))%", color: AppTheme.ink)
+                if !isPlaylistUpdate {
+                    MetricCard(label: "Any match", value: "\(Int((analysis.summary.matchRate * 100).rounded()))%", color: AppTheme.ink)
+                }
             }
 
             if !reviewItems.isEmpty {
@@ -1346,6 +1393,7 @@ private struct MetricCard: View {
 private struct TransferHistoryView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: TransferViewModel
+    @Binding var checksPlaylistUpdates: Bool
     @State private var confirmsClearHistory = false
 
     var body: some View {
@@ -1359,6 +1407,9 @@ private struct TransferHistoryView: View {
                     )
                 } else {
                     List {
+                        if viewModel.canCheckForUpdates || viewModel.isCheckingForUpdates {
+                            updatesSection
+                        }
                         Section {
                             ForEach(viewModel.historyEntries) { entry in
                                 historyRow(entry)
@@ -1371,7 +1422,7 @@ private struct TransferHistoryView: View {
                                     }
                             }
                         } footer: {
-                            Text("History stays on this device. Refreshing checks Spotify and Apple Music again, but never creates or changes a playlist automatically.")
+                            Text("History stays on this device.")
                         }
                     }
                     .listStyle(.insetGrouped)
@@ -1409,6 +1460,52 @@ private struct TransferHistoryView: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private var updatesSection: some View {
+        Section {
+            ForEach(viewModel.playlistUpdates) { update in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(update.name).font(.headline)
+                    if !update.addedIDs.isEmpty {
+                        Button("Review \(update.addedIDs.count) new \(update.addedIDs.count == 1 ? "song" : "songs")") {
+                            dismiss()
+                            Task { await viewModel.reviewPlaylistUpdate(update) }
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    if update.removedCount > 0 {
+                        Text("\(update.removedCount) removed from Spotify. Your Apple Music copy keeps these songs.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.inkMuted)
+                    }
+                }
+            }
+            Button {
+                Task { await viewModel.checkForPlaylistUpdates(force: true) }
+            } label: {
+                if viewModel.isCheckingForUpdates {
+                    ProgressView("Checking Spotify…")
+                } else {
+                    Text("Check for updates")
+                }
+            }
+            .disabled(viewModel.isCheckingForUpdates)
+            if viewModel.updateCheckFailures > 0 {
+                Text("Some playlists couldn’t be checked. Try again when you’re online and the playlists are public.")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.inkMuted)
+            } else if !viewModel.isCheckingForUpdates && viewModel.playlistUpdates.isEmpty && viewModel.hasCheckedForUpdates {
+                Text("No playlist changes found.")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.inkMuted)
+            }
+            Toggle("Check when app opens", isOn: $checksPlaylistUpdates)
+        } header: {
+            Text("Playlist updates")
+        } footer: {
+            Text("Updates are checked for public Spotify playlists. You choose which new songs to add to Apple Music.")
+        }
     }
 
     private func historyRow(_ entry: TransferHistoryEntry) -> some View {
